@@ -217,6 +217,16 @@ struct TmuxPersistenceTests {
           "new-session", "-d", "-s", "fq-task-ecc-lock", "/bin/sleep", "120"],
         environment: ["TMUX_TMPDIR": "/tmp"]))
       #expect(start.succeeded, "\(start.standardError)")
+      // The generated tmux.conf runs `setup` in the background when the server
+      // starts. Let it finish and release the lock first. Otherwise it can hold
+      // operation.lock while the test plants its abandoned lock.
+      let deadline = Date().addingTimeInterval(15)
+      while try await tmux(runner, executable, server, ["show-option", "-gqv", "@focus-queue-persistence-loop"])
+        .standardOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || FileManager.default.fileExists(atPath: lock.path) {
+        guard Date() < deadline else { Issue.record("The startup setup did not release its lock."); break }
+        try await Task.sleep(for: .milliseconds(50))
+      }
       try await persistence.enable(runner: runner)
 
       // Killed between mkdir and the owner write, or between the two cleanup steps.

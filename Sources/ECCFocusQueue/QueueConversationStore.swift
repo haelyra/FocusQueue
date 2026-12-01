@@ -18,8 +18,8 @@ actor QueueConversationStore {
 
   func loadPlanDraft(ticketID: String) throws -> PlanEditDraft? {
     let url = try location(ticketID).deletingLastPathComponent().appendingPathComponent("plan-draft.json")
-    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    return try JSONDecoder().decode(PlanEditDraft.self, from: Data(contentsOf: url))
+    guard let data = try readIfPresent(url) else { return nil }
+    return try JSONDecoder().decode(PlanEditDraft.self, from: data)
   }
 
   func savePlanDraft(_ draft: PlanEditDraft?, ticketID: String) throws {
@@ -35,8 +35,8 @@ actor QueueConversationStore {
 
   func load(ticketID: String?) throws -> [QueueChatMessage]? {
     let url = try location(ticketID)
-    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    return try JSONDecoder().decode([QueueChatMessage].self, from: Data(contentsOf: url))
+    guard let data = try readIfPresent(url) else { return nil }
+    return try JSONDecoder().decode([QueueChatMessage].self, from: data)
   }
 
   func save(_ messages: [QueueChatMessage], ticketID: String?) async throws {
@@ -60,8 +60,8 @@ actor QueueConversationStore {
   /// The QChat tab list; nil before any tab was saved, which means one main tab.
   func loadTabs() throws -> [QueueChatTab]? {
     let url = tabsURL
-    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    return try JSONDecoder().decode([QueueChatTab].self, from: Data(contentsOf: url))
+    guard let data = try readIfPresent(url) else { return nil }
+    return try JSONDecoder().decode([QueueChatTab].self, from: data)
   }
 
   func saveTabs(_ tabs: [QueueChatTab]) throws {
@@ -73,8 +73,8 @@ actor QueueConversationStore {
   func load(tabID: String) throws -> [QueueChatMessage]? {
     guard tabID != QueueChatTab.mainID else { return try load(ticketID: nil) }
     let url = try tabLocation(tabID)
-    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    return try JSONDecoder().decode([QueueChatMessage].self, from: Data(contentsOf: url))
+    guard let data = try readIfPresent(url) else { return nil }
+    return try JSONDecoder().decode([QueueChatMessage].self, from: data)
   }
 
   func save(_ messages: [QueueChatMessage], tabID: String) async throws {
@@ -105,6 +105,17 @@ actor QueueConversationStore {
     }
     return root.appendingPathComponent("qchat").appendingPathComponent("tabs")
       .appendingPathComponent(tabID).appendingPathComponent("conversation.json")
+  }
+
+  /// Reads a file, or nil when it does not exist. Checking `fileExists` first
+  /// races a concurrent `removeTab` from another store on the same root: the
+  /// file can vanish between the check and the read.
+  private func readIfPresent(_ url: URL) throws -> Data? {
+    do {
+      return try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+      return nil
+    }
   }
 
   private func write(_ data: Data, to url: URL) throws {

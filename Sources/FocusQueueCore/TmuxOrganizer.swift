@@ -681,6 +681,16 @@ extension TmuxController {
     for hook in ["client-attached", "client-resized", "client-session-changed"] {
       try await checked(executable, ["set-hook", "-t", name, "\(hook)[35]", "run-shell -b \(formattedCommand)"])
     }
+    // Selecting a pane reports it so the app scrolls its task into view beside
+    // the terminal. `#{pane_id}` stays a format: tmux expands it when the hook
+    // fires, so no `#` escaping here unlike the reflow command above.
+    let selectCommand = ["/usr/bin/env", "FOCUS_QUEUE_SUPPORT_DIR=\(supportDirectory.path)",
+      helper, "tmux", "pane-selected", "#{pane_id}", "--server", serverName]
+      .map(shellQuote).joined(separator: " ")
+    let formattedSelectCommand = shellQuote(selectCommand)
+    for hook in ["after-select-pane", "after-select-window"] {
+      try await checked(executable, ["set-hook", "-t", name, "\(hook)[36]", "run-shell -b \(formattedSelectCommand)"])
+    }
     // A deliberate border resize opts out of the next automatic rearrangement.
     try await checked(executable, ["set-hook", "-t", name, "after-resize-pane[35]",
       "set-option -t \(name) @focus-queue-layout manual"])

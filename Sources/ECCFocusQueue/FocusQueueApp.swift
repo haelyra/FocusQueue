@@ -117,6 +117,12 @@ import UserNotifications
     )
     DistributedNotificationCenter.default().addObserver(
       self,
+      selector: #selector(paneSelectionChanged(_:)),
+      name: Notification.Name(PaneSelectionStore.notificationName),
+      object: nil
+    )
+    DistributedNotificationCenter.default().addObserver(
+      self,
       selector: #selector(reloadQueueOrder(_:)),
       name: Notification.Name(QueueOrderStore.changeNotificationName),
       object: nil
@@ -510,6 +516,10 @@ import UserNotifications
 
   @objc private func priorityReviewsChanged(_ notification: Notification) {
     model.handlePriorityReviewChange(root: notification.userInfo?["root"] as? String)
+  }
+
+  @objc private func paneSelectionChanged(_ notification: Notification) {
+    model.handlePaneSelectionNotification()
   }
 
   @objc private func reloadQueueOrder(_ notification: Notification) {

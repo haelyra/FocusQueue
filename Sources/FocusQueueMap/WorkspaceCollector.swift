@@ -192,16 +192,22 @@ public actor WorkspaceCollector {
         let scopes: [MapScope]
         do { scopes = try MapScope.load(context: context) }
         catch { scopes = []; warnings.append("Input/output scope unavailable: \(error.localizedDescription)") }
-        var canonicalCache: [String: String] = [:]
+        // A reference box keeps the cache out of the compiler's captured-var
+        // data-race check; the collector's calls are sequential either way.
+        final class CanonicalCacheBox { var paths: [String: String] = [:] }
+        let canonicalBox = CanonicalCacheBox()
         func canonical(_ path: String) -> String {
-            if let cached = canonicalCache[path] { return cached }
+            if let cached = canonicalBox.paths[path] { return cached }
             let resolved = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
-            canonicalCache[path] = resolved
+            canonicalBox.paths[path] = resolved
             return resolved
         }
-        var fileIDs = Dictionary(nodes.filter { [.file, .document].contains($0.kind) }.compactMap { node in
-            node.path.map { (canonical($0), node.id) }
-        }, uniquingKeysWith: { _, latest in latest })
+        // Built without a closure: the data-race checker rejects the helper
+        // when it is called from inside compactMap/Dictionary closures here.
+        var fileIDs: [String: String] = [:]
+        for node in nodes where [.file, .document].contains(node.kind) {
+            if let path = node.path { fileIDs[canonical(path)] = node.id }
+        }
         func includeFile(_ path: String) -> String {
             if let id = fileIDs[canonical(path)] { return id }
             let file = URL(fileURLWithPath: path).standardizedFileURL

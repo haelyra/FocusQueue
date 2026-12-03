@@ -839,6 +839,8 @@ enum SessionRegistrationError: Error, LocalizedError {
         let serverName: String
         if arguments[1] == "reflow", arguments.count == 5, arguments[3] == "--server" {
             try TmuxController.validateName(arguments[4]); serverName = arguments[4]
+        } else if arguments[1] == "pane-selected", arguments.count == 5, arguments[3] == "--server" {
+            try TmuxController.validateName(arguments[4]); serverName = arguments[4]
         } else if arguments[1] == "reference", [6, 10].contains(arguments.count),
                   arguments[arguments.count - 2] == "--server" {
             try TmuxController.validateName(arguments.last!); serverName = arguments.last!
@@ -862,6 +864,11 @@ enum SessionRegistrationError: Error, LocalizedError {
                 "tab": String($0.windowIndex + 1), "agent": $0.subtaskID] })
         case "reflow" where arguments.count == 3 || (arguments.count == 5 && arguments[3] == "--server"):
             try await controller.reflow(name: arguments[2], executable: executable)
+        case "pane-selected" where arguments.count == 3 || (arguments.count == 5 && arguments[3] == "--server"):
+            // The select hooks fire this on every pane switch; it stays quiet
+            // for panes without a live agent marker.
+            try await controller.recordPaneSelection(arguments[2], executable: executable,
+                supportDirectory: supportDirectory(environment: environment))
         case "arrange" where arguments.count == 3:
             try await controller.setAutomatic(name: arguments[2], executable: executable, enabled: true)
         case "manual" where arguments.count == 3:

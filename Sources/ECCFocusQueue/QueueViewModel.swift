@@ -7248,6 +7248,21 @@ final class QueueViewModel {
 
   func clearMapLocatedTask() { taskLocateRequest = nil }
 
+  /// Serial of the pane selection already scrolled to, so a duplicate
+  /// notification does not re-flash the same card.
+  @ObservationIgnored private var handledPaneSelectionSerial = 0
+
+  /// A tmux select hook reported the pane the user is in: scroll the queue so
+  /// that agent's task sits beside the terminal. A hidden panel stays hidden;
+  /// it never pops up on terminal activity alone.
+  func handlePaneSelectionNotification() {
+    guard panelVisible,
+          let selection = PaneSelectionStore(root: paths.supportDirectory).load(),
+          selection.serial != handledPaneSelectionSerial else { return }
+    handledPaneSelectionSerial = selection.serial
+    revealMapTask(selection.taskID)
+  }
+
   /// A task whose card should open its "New agent with a prompt" sheet; the
   /// card clears it once shown.
   private(set) var requestedAgentCreatorTaskID: String?

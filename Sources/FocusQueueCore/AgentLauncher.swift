@@ -748,12 +748,22 @@ public actor TaskAgentLauncher {
       (try? FileManager.default.attributesOfItem(atPath: $0.path)[.type] as? FileAttributeType)
         == .typeRegular
     }), let node = SetupEnvironment.executable("node") else { return }
-    try await TmuxController(runner: runner, serverName: tmuxServerName)
+    let controller = TmuxController(runner: runner, serverName: tmuxServerName)
+    try await controller
       .configureTaskPresentation(
         taskID: context.ticketID, taskTitle: context.title,
         contextPath: context.contextDirectory.appendingPathComponent("context.json").path,
         rendererPath: renderer.path, nodePath: node,
         usageBarEnabled: usageBarEnabled, executable: executable)
+    // Sessions started before the select hooks existed get them here; hook
+    // installation is idempotent, and a stopped session just skips this pass.
+    let bundledHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/focus-queue-session").path
+    if let helper = [bundledHelper, SetupEnvironment.executable("focus-queue-session")].compactMap({ $0 })
+      .first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
+      let name = try? TmuxController.taskSessionName(taskID: context.ticketID) {
+      try? await controller.configureTask(name: name, executable: executable,
+        helper: helper, supportDirectory: supportDirectory)
+    }
   }
 
   /// Starts a terminal-owned provider process and records its transient pane.

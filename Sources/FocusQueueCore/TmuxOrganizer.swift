@@ -682,13 +682,20 @@ extension TmuxController {
       try await checked(executable, ["set-hook", "-t", name, "\(hook)[35]", "run-shell -b \(formattedCommand)"])
     }
     // Selecting a pane reports it so the app scrolls its task into view beside
-    // the terminal. `#{pane_id}` stays a format: tmux expands it when the hook
-    // fires, so no `#` escaping here unlike the reflow command above.
-    let selectCommand = ["/usr/bin/env", "FOCUS_QUEUE_SUPPORT_DIR=\(supportDirectory.path)",
-      helper, "tmux", "pane-selected", "#{pane_id}", "--server", serverName]
-      .map(shellQuote).joined(separator: " ")
+    // the terminal. `#{pane_id}` stays a format that tmux expands when the hook
+    // fires; every other word is escaped like the reflow command above, so a
+    // `#` in the support or helper path is never read as a format.
+    let escapeFormat: (String) -> String = { $0.replacingOccurrences(of: "#", with: "##") }
+    let selectCommand = (
+      ["/usr/bin/env", "FOCUS_QUEUE_SUPPORT_DIR=\(supportDirectory.path)", helper, "tmux", "pane-selected"]
+        .map { escapeFormat(shellQuote($0)) }
+      + [shellQuote("#{pane_id}")]
+      + ["--server", serverName].map { escapeFormat(shellQuote($0)) }
+    ).joined(separator: " ")
     let formattedSelectCommand = shellQuote(selectCommand)
-    for hook in ["after-select-pane", "after-select-window"] {
+    // Each task is its own session, so moving between tasks is a session
+    // switch, which fires neither select hook; report its active pane too.
+    for hook in ["after-select-pane", "after-select-window", "client-session-changed"] {
       try await checked(executable, ["set-hook", "-t", name, "\(hook)[36]", "run-shell -b \(formattedSelectCommand)"])
     }
     // A deliberate border resize opts out of the next automatic rearrangement.

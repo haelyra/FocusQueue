@@ -755,6 +755,82 @@ struct TmuxOrganizerTests {
     #expect(try await controller.panes(name: name, executable: executable).allSatisfy { !$0.automatic })
   }
 
+  @Test("Selecting an agent pane or switching to its task session records the selection",
+    .enabled(if: SetupEnvironment.executable("tmux") != nil))
+  func paneSelectionHooks() async throws {
+    let executable = try #require(SetupEnvironment.executable("tmux"))
+    let server = "fq-select-test-" + UUID().uuidString.lowercased()
+    let controller = TmuxController(serverName: server)
+    // `#S` and `#D` are tmux format aliases: an unescaped hook would rewrite
+    // these paths and the helper would never run.
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("fq-select-#S\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    var config = SetupEnvironment.starter(supportDirectory: root)
+    config.tmuxExecutable = executable
+    try JSONEncoder().encode(config).write(to: root.appendingPathComponent("config.json"))
+    let sourceRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let installedHelper = sourceRoot.appendingPathComponent(".build/debug/focus-queue-session")
+    let helper = root.appendingPathComponent("focus#Dqueue-session")
+    try FileManager.default.createSymbolicLink(at: helper, withDestinationURL: installedHelper)
+    let firstTask = "TEST-" + UUID().uuidString
+    let secondTask = "TEST-" + UUID().uuidString
+    let first = try await controller.startAgent(taskID: firstTask, subtaskID: "one", directory: root.path,
+      command: ["/bin/sleep", "600"], executable: executable)
+    let other = try await controller.startAgent(taskID: firstTask, subtaskID: "two", directory: root.path,
+      command: ["/bin/sleep", "600"], executable: executable)
+    let second = try await controller.startAgent(taskID: secondTask, subtaskID: "three", directory: root.path,
+      command: ["/bin/sleep", "600"], executable: executable)
+    let input = Pipe()
+    let client = Process()
+    defer {
+      try? input.fileHandleForWriting.close()
+      if client.isRunning { client.terminate() }
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: executable)
+      process.arguments = ["-L", server, "kill-server"]
+      process.environment = ["TMUX_TMPDIR": "/tmp", "PATH": "/usr/bin:/bin"]
+      process.standardError = FileHandle.nullDevice
+      try? process.run(); process.waitUntilExit()
+      try? FileManager.default.removeItem(at: root)
+    }
+    for reference in [first, second] {
+      try await controller.configureTask(name: reference.name, executable: executable,
+        helper: helper.path, supportDirectory: root)
+    }
+    let store = PaneSelectionStore(root: root)
+    func recorded(_ paneID: String) async throws -> Bool {
+      for _ in 0..<80 {
+        if store.load()?.paneID == paneID { return true }
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      return false
+    }
+    client.executableURL = URL(fileURLWithPath: executable)
+    client.arguments = ["-L", server, "-C", "attach-session", "-t", "=\(first.name)"]
+    client.environment = ["TMUX_TMPDIR": "/tmp", "PATH": "/usr/bin:/bin", "TERM": "xterm-256color"]
+    client.standardInput = input
+    client.standardOutput = FileHandle.nullDevice
+    client.standardError = FileHandle.nullDevice
+    try client.run()
+
+    // Attaching is a session change too. Wait for that background report so it
+    // cannot land after, and overwrite, the selection below.
+    let current = try await controller.run(executable, ["display-message", "-p", "-t", "=\(first.name):", "#{pane_id}"])
+      .standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(try await recorded(current), "Attaching to a task session must record its current agent pane")
+
+    // Select the first task's other agent pane so the select hooks fire.
+    let target = current == first.paneID ? other.paneID : first.paneID
+    try await controller.checked(executable, ["select-window", "-t", target])
+    try await controller.checked(executable, ["select-pane", "-t", target])
+    #expect(try await recorded(target), "Selecting an agent pane must run the installed hook")
+
+    // Moving to another task is a session switch, which fires no select hook.
+    try input.fileHandleForWriting.write(contentsOf: Data("switch-client -t =\(second.name)\n".utf8))
+    #expect(try await recorded(second.paneID), "Switching to a task session must record its agent pane")
+    #expect(store.load()?.taskID.caseInsensitiveCompare(secondTask) == .orderedSame)
+  }
+
   @Test("Pane capacity honors agentsPerWindow and defaults to four")
   func paneCapacityAgentsPerWindow() throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(

@@ -813,10 +813,13 @@ struct TmuxOrganizerTests {
     client.standardError = FileHandle.nullDevice
     try client.run()
 
-    // Select whichever of the first task's agent panes is not current, so the
-    // select hook fires; the attach itself may already record the other one.
+    // Attaching is a session change too. Wait for that background report so it
+    // cannot land after, and overwrite, the selection below.
     let current = try await controller.run(executable, ["display-message", "-p", "-t", "=\(first.name):", "#{pane_id}"])
       .standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(try await recorded(current), "Attaching to a task session must record its current agent pane")
+
+    // Select the first task's other agent pane so the select hooks fire.
     let target = current == first.paneID ? other.paneID : first.paneID
     try await controller.checked(executable, ["select-window", "-t", target])
     try await controller.checked(executable, ["select-pane", "-t", target])

@@ -1576,8 +1576,13 @@ final class QueueViewModel {
   func fireDueScheduledLaunches(now: Date = Date()) async {
     let due = scheduledLaunches.filter { $0.fireAt <= now }.sorted { $0.fireAt < $1.fireAt }
     guard !due.isEmpty else { return }
-    for launch in due {
-      guard let ticket = await findTicket(id: launch.ticketID) else {
+    for dueLaunch in due {
+      let found = await findTicket(id: dueLaunch.ticketID)
+      // Dashboard reads suspend, so the schedule may have been cancelled or
+      // moved since the snapshot; act only on an entry that is still due.
+      guard let launch = scheduledLaunches.first(where: { $0.id == dueLaunch.id }),
+            launch.fireAt <= now, launch.ticketID == dueLaunch.ticketID else { continue }
+      guard let ticket = found else {
         scheduledLaunches.removeAll { $0.id == launch.id }
         programLog.record(
           "Dropped a scheduled launch: \(launch.ticketID) is no longer in any dashboard.",

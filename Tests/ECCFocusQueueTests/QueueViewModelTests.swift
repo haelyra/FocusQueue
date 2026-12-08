@@ -4600,6 +4600,49 @@ struct QueueViewModelTests {
     #expect(model.scheduledLaunches.isEmpty)
   }
 
+  @Test("A launch cancelled or moved while due launches are firing does not fire")
+  func scheduledLaunchChangedMidFireDoesNotFire() async throws {
+    let fixture = try await Fixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let dashboards = HeldDashboardRepository()
+    let model = await fixture.model(
+      agent: ControlledQueueAgent(),
+      terminalController: DirectViewRecorder(root: fixture.root, failReveal: false),
+      dashboardRepository: dashboards,
+      taskAgentLauncher: TaskAgentLauncher(runner: DirectCreationRunner(), candidateSockets: []))
+    let now = Date()
+    let movedTo = Date(timeIntervalSince1970: (now.timeIntervalSince1970 + 3_600).rounded(.down))
+    let preset = AgentLaunchPreset(provider: .codex, useTmux: false)
+    // The orphan comes first; looking it up reads every project dashboard.
+    try LaunchScheduleStore(supportDirectory: fixture.paths.supportDirectory).save([
+      ScheduledLaunch(id: "orphan", fireAt: now.addingTimeInterval(-120), ticketID: "ECC-999",
+                      prompt: "Gone", title: "Gone", preset: preset),
+      ScheduledLaunch(id: "cancelled", fireAt: now.addingTimeInterval(-60), ticketID: "ECC-101",
+                      prompt: "Cancelled sweep", title: "Sweep", preset: preset),
+      ScheduledLaunch(id: "moved", fireAt: now.addingTimeInterval(-30), ticketID: "ECC-102",
+                      prompt: "Moved sweep", title: "Sweep", preset: preset),
+    ])
+    model.reloadScheduledLaunches()
+
+    await dashboards.hold()
+    let firing = Task { await model.fireDueScheduledLaunches(now: now) }
+    try await eventually { await dashboards.heldLoads > 0 }
+    // The user edits the schedule while the orphan's lookup is still reading.
+    model.cancelScheduledLaunch(id: "cancelled")
+    #expect(model.rescheduleLaunch(id: "moved", fireAt: movedTo))
+    await dashboards.release()
+    await firing.value
+    try await eventually { model.launchingTaskIDs.isEmpty }
+
+    #expect(!model.subtasks(for: "ECC-101").contains { $0.initialPrompt == "Cancelled sweep" })
+    #expect(!model.subtasks(for: "ECC-102").contains { $0.initialPrompt == "Moved sweep" })
+    #expect(model.scheduledLaunches.map(\.id) == ["moved"])
+    #expect(model.scheduledLaunches.first?.fireAt == movedTo, "The new time is kept, not replaced")
+    let stored = LaunchScheduleStore(supportDirectory: fixture.paths.supportDirectory).load()
+    #expect(stored.map(\.id) == ["moved"])
+    #expect(stored.first?.fireAt == movedTo)
+  }
+
   @Test("Without a prompted agent the creator always creates a task and saves the prompt for the first agent")
   func taskCreatorWithoutAgentSavesPrompt() async throws {
     let fixture = try await Fixture()
